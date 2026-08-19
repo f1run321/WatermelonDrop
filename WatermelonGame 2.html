@@ -1,0 +1,1726 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Watermelon Drop - Ultimate Edition</title>
+    <!-- Яндекс Игры SDK -->
+    <script src="https://yandex.ru/games/sdk/v2"></script>
+    <style>
+        * { 
+            box-sizing: border-box; 
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background: #090d16;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', 'Montserrat', sans-serif;
+            color: #fff;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 440px;
+            height: 100vh;
+            max-height: 680px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background: #0f172a;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.8), 0 0 30px rgba(56, 189, 248, 0.2);
+            border-radius: 24px;
+            border: 4px solid #38bdf8;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            touch-action: none;
+        }
+
+        @media (max-width: 768px) {
+            #game-container {
+                max-width: 100vw;
+                max-height: 100vh;
+                height: 100dvh;
+            }
+            canvas {
+                border-radius: 0;
+                border: none;
+                box-shadow: none;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// Полноэкранный режим для Android и iOS
+function requestFullScreen() {
+    const doc = document.documentElement;
+    if (doc.requestFullscreen) {
+        doc.requestFullscreen().catch(() => {});
+    } else if (doc.webkitRequestFullscreen) {
+        doc.webkitRequestFullscreen().catch(() => {});
+    } else if (doc.msRequestFullscreen) {
+        doc.msRequestFullscreen().catch(() => {});
+    }
+}
+window.addEventListener('touchstart', requestFullScreen, { once: true });
+window.addEventListener('click', requestFullScreen, { once: true });
+
+let ysdk = null;
+let yplayer = null;
+let lb = null;
+let gameLang = 'ru'; // Язык по умолчанию
+
+// Функция получения параметров URL для резервного определения языка
+function getUrlParam(param) {
+    const urlParams = new URLSearchParams(window.location.search);
+    return urlParams.get(param);
+}
+
+if (window.YaGames) {
+    YaGames.init().then(_ysdk => {
+        ysdk = _ysdk;
+
+        if (ysdk.environment && ysdk.environment.i18n && ysdk.environment.i18n.lang) {
+            gameLang = ysdk.environment.i18n.lang;
+        } else {
+            const urlLang = getUrlParam('lang');
+            if (urlLang) gameLang = urlLang;
+        }
+        console.log('Язык интерфейса Яндекс SDK:', gameLang);
+
+        if (ysdk.getFlags) {
+            ysdk.getFlags().then(flags => {}).catch(() => {});
+        }
+
+        if (ysdk.features.LoadingAPI) {
+            ysdk.features.LoadingAPI.ready();
+        }
+
+        ysdk.getPlayer().then(_player => {
+            yplayer = _player;
+            SaveSystem.load();
+        }).catch(() => {});
+
+        ysdk.getLeaderboards().then(_lb => { lb = _lb; }).catch(() => {});
+    }).catch(err => {
+        console.warn('Yandex SDK initialization error:', err);
+        const urlLang = getUrlParam('lang');
+        if (urlLang) gameLang = urlLang;
+    });
+} else {
+    const urlLang = getUrlParam('lang');
+    if (urlLang) gameLang = urlLang;
+}
+
+function showInterstitialAd() {
+    if (ysdk) {
+        ysdk.adv.showFullscreenAdv();
+    }
+}
+
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+        if (typeof radii === 'number') radii = [radii, radii, radii, radii];
+        if (!Array.isArray(radii)) radii = [0, 0, 0, 0];
+        const [r1, r2, r3, r4] = radii.map(r => Math.min(r, w / 2, h / 2));
+        this.moveTo(x + r1, y);
+        this.lineTo(x + w - r2, y);
+        this.quadraticCurveTo(x + w, y, x + w, y + r2);
+        this.lineTo(x + w, y + h - r3);
+        this.quadraticCurveTo(x + w, y + h, x + w - r3, y + h);
+        this.lineTo(x + r4, y + h);
+        this.quadraticCurveTo(x, y + h, x, y + h - r4);
+        this.lineTo(x, y + r1);
+        this.quadraticCurveTo(x, y, x + r1, y);
+        return this;
+    };
+}
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const LOGICAL_WIDTH = 440;
+const LOGICAL_HEIGHT = 680;
+
+function setupCanvasResolution() {
+    const dpr = Math.max(window.devicePixelRatio || 1, 2.5);
+    canvas.width = LOGICAL_WIDTH * dpr;
+    canvas.height = LOGICAL_HEIGHT * dpr;
+    ctx.resetTransform();
+    ctx.scale(dpr, dpr);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+}
+setupCanvasResolution();
+window.addEventListener('resize', setupCanvasResolution);
+
+const modes = {
+    classic: { name: "Классика (Арбуз)", items: ["🍒", "🍓", "🍇", "🍊", "🍍", "🍎", "🍉", "❓"], unlocked: true, price: 0, winCoins: 100 },
+    hardcore: { name: "Хардкор Выживание", items: ["⚡", "🔥", "💀", "💣", "☢️", "👑", "🌟", "❓"], unlocked: true, price: 0, winCoins: 150 },
+    gravity: { name: "Гравитация-Перевертыш", items: ["🌀", "🧲", "🪐", "⚡", "🔮", "🌌", "👑", "❓"], unlocked: true, price: 0, winCoins: 300 },
+    obstacles: { name: "Режим Препятствия", items: ["🧱", "🧊", "⚙️", "💣", "💎", "⭐", "👑", "❓"], unlocked: true, price: 0, winCoins: 300 },
+    timeattack: { name: "Режим на время (+💎)", items: ["⏱️", "⏳", "⚡", "🚀", "🔥", "💥", "🌟", "❓"], unlocked: false, price: 500, winCoins: 300 }
+};
+
+const summerTrendsShop = [
+    { id: 'raspberry', name: 'Малинка', price: 15, icon: '🍒', desc: 'Мини-тренд за скромные алмазы' },
+    { id: 'watermelon', name: 'Арбуз', price: 50, icon: '🍉', desc: 'Классический летний хит' },
+    { id: 'melon', name: 'Спелая Дыня', price: 100, icon: '🍈', desc: 'Освежающий летний вайб' },
+    { id: 'icecream', name: 'Мороженое Бабл-Гам', price: 150, icon: '🍦', desc: 'Главный хит жары' },
+    { id: 'bubbletea', name: 'Bubble Tea', price: 250, icon: '🥤', desc: 'Элитный тренд для топов' },
+    { id: 'cocktail', name: 'Тропик-Коктейль', price: 400, icon: '🍹', desc: 'Максимальный статус' }
+];
+
+const glassShop = [
+    { id: 'classic', name: 'Классик', priceCoins: 0, priceGems: 0, color: '#38bdf8', icon: '🥛', desc: 'Уютный стандартный неоновый стиль', unlocked: true },
+    { id: 'neon', name: 'Киберпанк Неон', priceCoins: 300, priceGems: 15, color: '#a855f7', icon: '🔮', desc: 'Неоновые сети и лазерное свечение', unlocked: false },
+    { id: 'ice', name: 'Ледник', priceCoins: 500, priceGems: 25, color: '#38bdf8', icon: '❄️', desc: 'Морозный кристалльный стакан и метель', unlocked: false },
+    { id: 'gold', name: 'Золотой Люкс', priceCoins: 800, priceGems: 40, color: '#ffdd59', icon: '👑', desc: 'Чистое золото, золотой фон и сияние', unlocked: false },
+    { id: 'fire', name: 'Адский Огонь', priceCoins: 1200, priceGems: 60, color: '#ef4444', icon: '🔥', desc: 'Пылающее пламя, угли и лава', unlocked: false },
+    { id: 'space', name: 'Космос Галактика', priceCoins: 2000, priceGems: 100, color: '#c084fc', icon: '🌌', desc: 'Звездное небо и туманности', unlocked: false }
+];
+let selectedGlassId = 'classic';
+
+const wheelRewards = [
+    { label: "+100 💰", type: "coins", amount: 100, color: "#3b82f6" },
+    { label: "+1 ⚡", type: "shake", amount: 1, color: "#f59e0b" },
+    { label: "+5 💎", type: "gems", amount: 5, color: "#06b6d4" },
+    { label: "+250 💰", type: "coins", amount: 250, color: "#10b981" },
+    { label: "+1 💣", type: "bomb", amount: 1, color: "#ef4444" },
+    { label: "+1 🔄", type: "swap", amount: 1, color: "#8b5cf6" }
+];
+
+const achievements = [
+    { id: 'first_merge', title: 'Первый шаг', desc: 'Сделайте первое слияние', rewardCoins: 100, rewardStars: 15, unlocked: false },
+    { id: 'score_500', title: 'Мастер счета', desc: 'Наберите 500 очков', rewardCoins: 200, rewardStars: 20, unlocked: false },
+    { id: 'rich_guy', title: 'Богач', desc: 'Накопите 1000 монет', rewardCoins: 300, rewardStars: 25, unlocked: false },
+    { id: 'collector', title: 'Коллекционер', desc: 'Разблокируйте 3 тренда', rewardCoins: 250, rewardStars: 20, unlocked: false },
+    { id: 'combo_master', title: 'Серия слияний', desc: 'Сделайте комбо x3', rewardCoins: 150, rewardStars: 15, unlocked: false },
+    { id: 'wheel_spinner', title: 'Испытатель удачи', desc: 'Прокрутите колесо фортуны', rewardCoins: 100, rewardStars: 10, unlocked: false },
+    { id: 'winner', title: 'Победитель', desc: 'Соберите секретный "?" элемент', rewardCoins: 500, rewardStars: 30, unlocked: false }
+];
+
+let questStars = 0;
+let claimedChests = [false, false, false];
+let questSubTab = 'daily';
+
+let chestAnim = { active: false, timer: 0, x: 0, y: 0, icon: '📦', text: '' };
+
+let quests = [
+    { id: 'quest_orange', desc: 'Слей 10 апельсинов (Ур.4)', type: 'merge', targetLevel: 3, target: 10, progress: 0, rewardCoins: 150, rewardStars: 15, done: false },
+    { id: 'quest_magnet', desc: 'Используй Магнит 2 раза', type: 'booster', targetId: 'magnet', target: 2, progress: 0, rewardCoins: 200, rewardStars: 20, done: false },
+    { id: 'quest_gravity', desc: 'Набери 1000 очков в Гравитации', type: 'score', targetMode: 'gravity', target: 1000, progress: 0, rewardCoins: 250, rewardStars: 25, done: false }
+];
+
+let playerUnlockedTrends = ['raspberry'];
+let activeTrend = 'Малинка (🍒)';
+let activeTrendIcon = '🍒';
+
+const ITEM_CONFIGS = [
+    { radius: 22, score: 2, mass: 1.0, color: '#ff6b6b' },
+    { radius: 29, score: 4, mass: 1.5, color: '#ff4757' },
+    { radius: 37, score: 8, mass: 2.2, color: '#ffa502' },
+    { radius: 46, score: 16, mass: 3.1, color: '#2ed573' },
+    { radius: 56, score: 32, mass: 4.5, color: '#1e90ff' },
+    { radius: 68, score: 64, mass: 6.5, color: '#9b59b6' },
+    { radius: 82, score: 128, mass: 9.0, color: '#e74c3c' },
+    { radius: 98, score: 300, mass: 12.0, color: '#ffd700' }
+];
+
+let gameState = 'HOME';
+let currentModeKey = 'classic';
+let pendingMode = 'classic';
+let playerCoins = 0;
+let playerGems = 0;
+let highScore = 0;
+
+let soundEnabled = true;
+let vibrationEnabled = true;
+
+let score = 0;
+let totalMerges = 0;
+let fruits = [];
+let particles = [];
+let themeParticles = [];
+let nextFruitId = 0;
+let currentFruit = null;
+let nextFruitType = 0;
+let canDrop = true;
+let mouseX = 220;
+let gameOverTimer = 0;
+let timeLeft = 60;
+let gameTimerInterval = null;
+let animFrameCount = 0;
+
+let gravityAngle = 0;
+let gravityTargetAngle = 0;
+let gravityTimer = 0;
+let extraGx = 0;
+let gravityStateTimer = 0;
+
+const obstaclesList = [
+    { type: 'bar', x: 170, y: 260, w: 95, h: 16, angle: 0.22, label: '🧊' },
+    { type: 'circle', x: 295, y: 350, r: 24, label: '⚙️' },
+    { type: 'bar', x: 180, y: 435, w: 90, h: 16, angle: -0.22, label: '🧊' }
+];
+
+let shakeAmount = 0;
+let popups = [];
+let comboCount = 0;
+let lastMergeTime = 0;
+
+let shakeBoosters = 0;
+let bombBoosters = 0;
+let magnetBoosters = 0;
+let freezeBoosters = 0;
+let swapBoosters = 0;
+let jokerBoosters = 0;
+
+let freezeTimer = 0;
+let activeBoostersSlots = ['shake', 'magnet', 'bomb'];
+
+const SHAKE_PRICE = 80;
+const BOMB_PRICE = 150;
+const MAGNET_PRICE = 180;
+const FREEZE_PRICE = 160;
+const SWAP_PRICE = 120;
+const JOKER_PRICE = 250;
+
+const BOOSTER_DATA = {
+    'shake': { icon: '⚡', name: 'Встряска', color: '#f59e0b', price: SHAKE_PRICE },
+    'magnet': { icon: '🧲', name: 'Магнит', color: '#0284c7', price: MAGNET_PRICE },
+    'freeze': { icon: '🧊', name: 'Заморозка', color: '#06b6d4', price: FREEZE_PRICE },
+    'bomb': { icon: '💣', name: 'Бомба', color: '#ef4444', price: BOMB_PRICE },
+    'swap': { icon: '🔄', name: 'Замена', color: '#8b5cf6', price: SWAP_PRICE },
+    'joker': { icon: '🌈', name: 'Джокер', color: '#ec4899', price: JOKER_PRICE }
+};
+
+let lastFreeSpinTime = 0;
+const SPIN_PRICE = 500;
+
+let wheelAngle = 0;
+let isSpinning = false;
+let spinSpeed = 0;
+
+let glass = { topWidth: 300, bottomWidth: 240, topY: 130, bottomY: 560, centerX: 220 };
+const SAVE_KEY = 'watermelon_drop_save_v6';
+
+const SaveSystem = {
+    save() {
+        const data = {
+            highScore, playerCoins, playerGems, playerUnlockedTrends, activeTrend, activeTrendIcon,
+            selectedGlassId, shakeBoosters, bombBoosters, magnetBoosters, freezeBoosters, swapBoosters, jokerBoosters,
+            soundEnabled, vibrationEnabled, lastFreeSpinTime, questStars, claimedChests,
+            activeBoostersSlots,
+            unlockedModes: Object.keys(modes).filter(k => modes[k].unlocked),
+            unlockedGlasses: glassShop.filter(g => g.unlocked).map(g => g.id),
+            unlockedAchievements: achievements.filter(a => a.unlocked).map(a => a.id),
+            questsData: quests.map(q => ({ id: q.id, progress: q.progress, done: q.done }))
+        };
+        try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch(e) {}
+        if (yplayer) { yplayer.setData(data, true).catch(() => {}); }
+    },
+    load() {
+        try {
+            let localData = localStorage.getItem(SAVE_KEY);
+            let processData = (data) => {
+                if (!data) return;
+                if (data.highScore !== undefined) highScore = data.highScore;
+                if (data.playerCoins !== undefined) playerCoins = data.playerCoins;
+                if (data.playerGems !== undefined) playerGems = data.playerGems;
+                if (data.playerUnlockedTrends) playerUnlockedTrends = data.playerUnlockedTrends;
+                if (data.activeTrend) activeTrend = data.activeTrend;
+                if (data.activeTrendIcon) activeTrendIcon = data.activeTrendIcon;
+                if (data.selectedGlassId) selectedGlassId = data.selectedGlassId;
+                if (data.shakeBoosters !== undefined) shakeBoosters = data.shakeBoosters;
+                if (data.bombBoosters !== undefined) bombBoosters = data.bombBoosters;
+                if (data.magnetBoosters !== undefined) magnetBoosters = data.magnetBoosters;
+                if (data.freezeBoosters !== undefined) freezeBoosters = data.freezeBoosters;
+                if (data.swapBoosters !== undefined) swapBoosters = data.swapBoosters;
+                if (data.jokerBoosters !== undefined) jokerBoosters = data.jokerBoosters;
+                if (data.soundEnabled !== undefined) soundEnabled = data.soundEnabled;
+                if (data.vibrationEnabled !== undefined) vibrationEnabled = data.vibrationEnabled;
+                if (data.lastFreeSpinTime !== undefined) lastFreeSpinTime = data.lastFreeSpinTime;
+                if (data.questStars !== undefined) questStars = data.questStars;
+                if (data.claimedChests) claimedChests = data.claimedChests;
+                if (data.activeBoostersSlots) activeBoostersSlots = data.activeBoostersSlots;
+                if (data.unlockedModes) {
+                    data.unlockedModes.forEach(m => { if (modes[m]) modes[m].unlocked = true; });
+                }
+                if (data.unlockedGlasses) {
+                    glassShop.forEach(g => { if (data.unlockedGlasses.includes(g.id)) g.unlocked = true; });
+                }
+                if (data.unlockedAchievements) {
+                    achievements.forEach(a => { if (data.unlockedAchievements.includes(a.id)) a.unlocked = true; });
+                }
+                if (data.questsData) {
+                    data.questsData.forEach(qd => {
+                        let q = quests.find(x => x.id === qd.id);
+                        if (q) { q.progress = qd.progress; q.done = qd.done; }
+                    });
+                }
+            };
+            if (localData) {
+                processData(JSON.parse(localData));
+            }
+            if (yplayer) {
+                yplayer.getData().then(data => processData(data)).catch(() => {});
+            }
+        } catch(e) {}
+    }
+};
+SaveSystem.load();
+
+function initThemeParticles() {
+    themeParticles = [];
+    for (let i = 0; i < 45; i++) {
+        themeParticles.push({
+            x: Math.random() * LOGICAL_WIDTH, y: Math.random() * LOGICAL_HEIGHT,
+            r: Math.random() * 3 + 1, vx: (Math.random() - 0.5) * 1.2,
+            vy: (Math.random() - 0.5) * 1.2, alpha: Math.random() * 0.7 + 0.3,
+            life: Math.random() * 100
+        });
+    }
+}
+initThemeParticles();
+
+let notificationText = '';
+let notificationTimer = 0;
+
+function triggerVibration(pattern) {
+    if (!vibrationEnabled) return;
+    if ('vibrate' in navigator) { try { navigator.vibrate(pattern); } catch(e) {} }
+}
+
+function triggerShake(intensity) { shakeAmount = Math.max(shakeAmount, intensity); }
+
+function addPopup(x, y, text, color = '#ffdd59', fontSize = 18) {
+    popups.push({ x, y, text, color, fontSize, alpha: 1.0, scale: 0.5, vy: -1.8 });
+}
+
+function spawnJuiceParticles(x, y, color, count = 12) {
+    for (let i = 0; i < count; i++) {
+        let angle = Math.random() * Math.PI * 2;
+        let speed = Math.random() * 5 + 2;
+        particles.push({
+            x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            radius: Math.random() * 4 + 2, color, alpha: 1.0
+        });
+    }
+}
+
+function showAchievementNotification(ach) {
+    notificationText = `🏆 Достижение: ${ach.title} (+${ach.rewardCoins} 💰 +${ach.rewardStars} ⭐)`;
+    notificationTimer = 180;
+    playerCoins += ach.rewardCoins;
+    questStars += ach.rewardStars;
+    triggerVibration([30, 50, 30]);
+    SaveSystem.save();
+}
+
+function updateQuestProgress(type, id, amount = 1) {
+    quests.forEach(q => {
+        if (!q.done && q.type === type) {
+            let match = false;
+            if (type === 'merge' && q.targetLevel === id) match = true;
+            if (type === 'booster' && q.targetId === id) match = true;
+            if (type === 'score' && q.targetMode === id) match = true;
+
+            if (match) {
+                if (type === 'score') q.progress = Math.max(q.progress, amount);
+                else q.progress += amount;
+
+                if (q.progress >= q.target) {
+                    q.progress = q.target;
+                    q.done = true;
+                    questStars += q.rewardStars;
+                    playerCoins += q.rewardCoins;
+                    addPopup(220, 200, `⭐ Квест выполнен! (+${q.rewardCoins}💰 +${q.rewardStars}⭐)`, '#ffdd59', 20);
+                    playSound('win');
+                    SaveSystem.save();
+                }
+            }
+        }
+    });
+}
+
+function checkAchievements() {
+    achievements.forEach(ach => {
+        if (!ach.unlocked) {
+            if (ach.id === 'first_merge' && totalMerges >= 1) { ach.unlocked = true; showAchievementNotification(ach); }
+            if (ach.id === 'score_500' && score >= 500) { ach.unlocked = true; showAchievementNotification(ach); }
+            if (ach.id === 'rich_guy' && playerCoins >= 1000) { ach.unlocked = true; showAchievementNotification(ach); }
+            if (ach.id === 'collector' && playerUnlockedTrends.length >= 3) { ach.unlocked = true; showAchievementNotification(ach); }
+            if (ach.id === 'combo_master' && comboCount >= 3) { ach.unlocked = true; showAchievementNotification(ach); }
+            if (ach.id === 'winner' && fruits.some(f => f.level === ITEM_CONFIGS.length - 1)) { ach.unlocked = true; showAchievementNotification(ach); }
+        }
+    });
+}
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+    if (!soundEnabled) return;
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+
+    if (type === 'drop') {
+        osc.frequency.setValueAtTime(280, now); osc.frequency.exponentialRampToValueAtTime(90, now + 0.08);
+        gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+        osc.start(now); osc.stop(now + 0.08);
+    } else if (type === 'merge') {
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(350, now); osc.frequency.exponentialRampToValueAtTime(950, now + 0.12);
+        gain.gain.setValueAtTime(0.25, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+        osc.start(now); osc.stop(now + 0.12);
+    } else if (type === 'win') {
+        osc.type = 'sine'; osc.frequency.setValueAtTime(400, now); osc.frequency.exponentialRampToValueAtTime(1200, now + 0.4);
+        gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+        osc.start(now); osc.stop(now + 0.4);
+    } else if (type === 'over') {
+        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(140, now); osc.frequency.exponentialRampToValueAtTime(40, now + 0.5);
+        gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+        osc.start(now); osc.stop(now + 0.5);
+    }
+}
+
+function getRandomNextType() {
+    return Math.floor(Math.random() * 3);
+}
+
+function startGame(modeKey) {
+    currentModeKey = modeKey;
+    score = 0; totalMerges = 0; fruits = []; popups = []; particles = [];
+    canDrop = true; gameOverTimer = 0; comboCount = 0;
+    gravityAngle = 0; gravityTargetAngle = 0; gravityTimer = 0; extraGx = 0; gravityStateTimer = 0; freezeTimer = 0;
+    nextFruitType = getRandomNextType();
+    currentFruit = createNewFruit(220, 55, getRandomNextType());
+    
+    if (modeKey === 'timeattack') {
+        timeLeft = 60;
+        clearInterval(gameTimerInterval);
+        gameTimerInterval = setInterval(() => {
+            if (gameState === 'GAME') {
+                timeLeft--;
+                if (timeLeft <= 0) {
+                    checkHighScore();
+                    gameState = 'GAMEOVER';
+                    showInterstitialAd();
+                    playSound('over'); triggerVibration([100, 50, 100]);
+                }
+            }
+        }, 1000);
+    } else {
+        clearInterval(gameTimerInterval);
+    }
+}
+
+function checkHighScore() {
+    if (score > highScore) {
+        highScore = score;
+        SaveSystem.save();
+        if (lb) lb.setLeaderboardScore('leaderboard', highScore).catch(() => {});
+    }
+}
+
+function createNewFruit(x, y, level) {
+    let isJoker = (level === 'joker');
+    let cfg = isJoker ? { radius: 35, score: 10, mass: 2.0, color: '#f43f5e' } : ITEM_CONFIGS[level];
+    return {
+        id: nextFruitId++, x: x, y: y, vx: 0, vy: 0, level: level,
+        isJoker: isJoker, radius: cfg.radius, mass: cfg.mass, color: cfg.color, toRemove: false
+    };
+}
+
+function getCanvasTouchPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    let clientX = e.clientX, clientY = e.clientY;
+    if (e.touches && e.touches.length > 0) { clientX = e.touches[0].clientX; clientY = e.touches[0].clientY; }
+    else if (e.changedTouches && e.changedTouches.length > 0) { clientX = e.changedTouches[0].clientX; clientY = e.changedTouches[0].clientY; }
+    const scaleX = LOGICAL_WIDTH / rect.width, scaleY = LOGICAL_HEIGHT / rect.height;
+    return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+}
+
+window.addEventListener('mousemove', (e) => { mouseX = getCanvasTouchPos(e).x; updateFruitPosition(); });
+window.addEventListener('touchmove', (e) => { mouseX = getCanvasTouchPos(e).x; updateFruitPosition(); }, { passive: true });
+
+function updateFruitPosition() {
+    if (gameState === 'GAME' && currentFruit) {
+        let halfW = glass.topWidth / 2;
+        let minX = glass.centerX - halfW + currentFruit.radius;
+        let maxX = glass.centerX + halfW - currentFruit.radius;
+        if (mouseX < minX) mouseX = minX;
+        if (mouseX > maxX) mouseX = maxX;
+    }
+}
+
+function isFreeSpinAvailable() { return (Date.now() - lastFreeSpinTime) >= 24 * 60 * 60 * 1000; }
+
+function spinWheel() {
+    if (isSpinning) return;
+    let freeAvailable = isFreeSpinAvailable();
+    if (!freeAvailable && playerCoins < SPIN_PRICE) {
+        addPopup(220, 340, `Нужно ${SPIN_PRICE} 💰 или 24ч!`, '#ef4444', 16); triggerVibration([50, 50]); return;
+    }
+    if (!freeAvailable) playerCoins -= SPIN_PRICE; else lastFreeSpinTime = Date.now();
+    if (!achievements[5].unlocked) { achievements[5].unlocked = true; showAchievementNotification(achievements[5]); }
+    isSpinning = true; spinSpeed = Math.random() * 0.2 + 0.35;
+    triggerVibration(30); SaveSystem.save();
+}
+
+function useMagnet() {
+    if (fruits.length < 2) return false;
+    let pair = null;
+    for (let l = ITEM_CONFIGS.length - 2; l >= 0; l--) {
+        let matches = fruits.filter(f => f.level === l && !f.isJoker);
+        if (matches.length >= 2) { pair = [matches[0], matches[1]]; break; }
+    }
+    if (pair) {
+        let dx = pair[1].x - pair[0].x, dy = pair[1].y - pair[0].y;
+        let dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        pair[0].vx += (dx / dist) * 22; pair[0].vy += (dy / dist) * 22;
+        pair[1].vx -= (dx / dist) * 22; pair[1].vy -= (dy / dist) * 22;
+        addPopup(220, 320, '🧲 МАГНИТ СРАБОТАЛ!', '#38bdf8', 22);
+        playSound('merge'); triggerVibration([30, 40]);
+        updateQuestProgress('booster', 'magnet');
+        return true;
+    } else {
+        addPopup(220, 320, 'Нет парных фруктов!', '#ef4444', 18);
+        return false;
+    }
+}
+
+const chestIcons = ['📦', '🧰', '👑'];
+const chestReqs = [25, 60, 100];
+const chestXs = [115, 240, 380];
+
+function openChest(index) {
+    if (questStars >= chestReqs[index] && !claimedChests[index]) {
+        claimedChests[index] = true;
+        let rewardStr = '';
+        if (index === 0) { playerCoins += 200; playerGems += 5; rewardStr = '+200💰 +5💎'; }
+        if (index === 1) { playerCoins += 400; playerGems += 15; shakeBoosters += 1; rewardStr = '+400💰 +15💎 +1⚡'; }
+        if (index === 2) { playerCoins += 800; playerGems += 30; bombBoosters += 1; magnetBoosters += 1; rewardStr = '+800💰 +30💎 +💣+🧲'; }
+        
+        chestAnim = { active: true, timer: 50, x: chestXs[index], y: 65, icon: chestIcons[index], text: rewardStr };
+        spawnJuiceParticles(chestXs[index], 65, '#ffdd59', 25);
+        playSound('win'); triggerVibration([40, 60, 40]); SaveSystem.save();
+    }
+}
+
+function handleTouchClick(e) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const pos = getCanvasTouchPos(e);
+    const cx = pos.x; const cy = pos.y;
+
+    if (gameState === 'HOME') {
+        if (cx > 20 && cx < 65 && cy > 15 && cy < 60) { gameState = 'TOP'; triggerVibration(15); }
+        if (cx > 375 && cx < 420 && cy > 15 && cy < 60) { gameState = 'SETTINGS'; triggerVibration(15); }
+        if (cx > 30 && cx < 410 && cy > 195 && cy < 265) { gameState = 'MODES'; triggerVibration(15); }
+        if (cx > 30 && cx < 410 && cy > 270 && cy < 330) { gameState = 'WHEEL'; triggerVibration(15); }
+        if (cx > 30 && cx < 410 && cy > 335 && cy < 395) { gameState = 'QUESTS'; triggerVibration(15); }
+        if (cx > 30 && cx < 410 && cy > 405 && cy < 465) { gameState = 'TRENDS_SHOP'; triggerVibration(15); }
+        if (cx > 30 && cx < 410 && cy > 475 && cy < 535) { gameState = 'SHOP'; triggerVibration(15); }
+    }
+    else if (gameState === 'TOP' || gameState === 'SETTINGS') {
+        if (cx > 120 && cx < 320 && cy > 580 && cy < 635) { gameState = 'HOME'; triggerVibration(15); }
+        if (gameState === 'SETTINGS') {
+            if (cx > 40 && cx < 400 && cy > 160 && cy < 220) { soundEnabled = !soundEnabled; triggerVibration(15); SaveSystem.save(); }
+            if (cx > 40 && cx < 400 && cy > 230 && cy < 290) { vibrationEnabled = !vibrationEnabled; triggerVibration(15); SaveSystem.save(); }
+        }
+    }
+    else if (gameState === 'WHEEL') {
+        if (cx > 70 && cx < 370 && cy > 470 && cy < 525) { spinWheel(); }
+        if (cx > 120 && cx < 320 && cy > 550 && cy < 605 && !isSpinning) { gameState = 'HOME'; triggerVibration(15); }
+    }
+    else if (gameState === 'QUESTS') {
+        if (cy > 45 && cy < 95) {
+            if (cx > 95 && cx < 135) openChest(0);
+            if (cx > 220 && cx < 260) openChest(1);
+            if (cx > 360 && cx < 400) openChest(2);
+        }
+        if (cy > 110 && cy < 145) {
+            if (cx > 30 && cx < 210) { questSubTab = 'daily'; triggerVibration(10); }
+            if (cx > 230 && cx < 410) { questSubTab = 'achievements'; triggerVibration(10); }
+        }
+        if (cx > 120 && cx < 320 && cy > 585 && cy < 635) { gameState = 'HOME'; triggerVibration(15); }
+    }
+    else if (gameState === 'SHOP') {
+        let bKeys = Object.keys(BOOSTER_DATA);
+        for(let i=0; i<bKeys.length; i++) {
+            let row = Math.floor(i / 2); let col = i % 2;
+            let bX = 30 + col * 200; let bY = 60 + row * 44;
+            if (cx > bX && cx < bX + 180 && cy > bY && cy < bY + 38) {
+                let p = BOOSTER_DATA[bKeys[i]].price;
+                if (playerCoins >= p) {
+                    playerCoins -= p;
+                    if(bKeys[i] === 'shake') shakeBoosters++;
+                    if(bKeys[i] === 'magnet') magnetBoosters++;
+                    if(bKeys[i] === 'freeze') freezeBoosters++;
+                    if(bKeys[i] === 'bomb') bombBoosters++;
+                    if(bKeys[i] === 'swap') swapBoosters++;
+                    if(bKeys[i] === 'joker') jokerBoosters++;
+                    addPopup(220, bY+15, '+1 ' + BOOSTER_DATA[bKeys[i]].icon, BOOSTER_DATA[bKeys[i]].color);
+                    triggerVibration([20, 30]); SaveSystem.save();
+                } else { addPopup(220, bY+15, 'Мало монет!', '#ef4444'); }
+            }
+        }
+
+        for (let i = 0; i < glassShop.length; i++) {
+            let gY = 220 + i * 44;
+            let item = glassShop[i];
+            if (cx > 30 && cx < 410 && cy > gY && cy < gY + 38) {
+                if (item.unlocked) { selectedGlassId = item.id; triggerVibration(15); SaveSystem.save(); }
+                else {
+                    if (cx > 230 && cx < 315) {
+                        if (playerCoins >= item.priceCoins) {
+                            playerCoins -= item.priceCoins; item.unlocked = true; selectedGlassId = item.id;
+                            addPopup(220, gY + 18, 'Тема получена! 🥛', '#ffdd59'); triggerVibration([20, 40]); SaveSystem.save();
+                        } else addPopup(220, gY + 18, 'Мало монет!', '#ef4444');
+                    } else if (cx > 320 && cx < 405) {
+                        if (playerGems >= item.priceGems) {
+                            playerGems -= item.priceGems; item.unlocked = true; selectedGlassId = item.id;
+                            addPopup(220, gY + 18, 'Тема получена! 💎', '#38bdf8'); triggerVibration([20, 40]); SaveSystem.save();
+                        } else addPopup(220, gY + 18, 'Мало алмазов!', '#ef4444');
+                    }
+                }
+            }
+        }
+        if (cx > 120 && cx < 320 && cy > 585 && cy < 635) { gameState = 'HOME'; triggerVibration(15); }
+    }
+    else if (gameState === 'TRENDS_SHOP') {
+        for (let i = 0; i < summerTrendsShop.length; i++) {
+            let tY = 70 + i * 62;
+            if (cx > 30 && cx < 410 && cy > tY && cy < tY + 52) {
+                let item = summerTrendsShop[i];
+                if (!playerUnlockedTrends.includes(item.id)) {
+                    if (playerGems >= item.price) {
+                        playerGems -= item.price; playerUnlockedTrends.push(item.id);
+                        activeTrend = item.name + ' (' + item.icon + ')'; activeTrendIcon = item.icon;
+                        checkAchievements(); triggerVibration([20, 30, 20]); SaveSystem.save();
+                    }
+                } else {
+                    activeTrend = item.name + ' (' + item.icon + ')'; activeTrendIcon = item.icon;
+                    triggerVibration(15); SaveSystem.save();
+                }
+                return;
+            }
+        }
+        if (cx > 100 && cx < 340 && cy > 500 && cy < 550) { gameState = 'HOME'; triggerVibration(15); }
+    }
+    else if (gameState === 'MODES') {
+        let keys = Object.keys(modes);
+        for (let i = 0; i < keys.length; i++) {
+            let mk = keys[i]; let mY = 75 + i * 66;
+            if (cx > 40 && cx < 400 && cy > mY && cy < mY + 56) {
+                if (modes[mk].unlocked) { pendingMode = mk; gameState = 'LOADOUT'; triggerVibration(25); }
+                else if (playerCoins >= modes[mk].price) {
+                    playerCoins -= modes[mk].price; modes[mk].unlocked = true;
+                    pendingMode = mk; gameState = 'LOADOUT'; triggerVibration([20, 40]); SaveSystem.save();
+                }
+            }
+        }
+        if (cx > 120 && cx < 320 && cy > 585 && cy < 635) { gameState = 'HOME'; triggerVibration(15); }
+    }
+    else if (gameState === 'LOADOUT') {
+        let bKeys = Object.keys(BOOSTER_DATA);
+        for (let i = 0; i < bKeys.length; i++) {
+            let row = Math.floor(i / 2); let col = i % 2;
+            let bX = 50 + col * 180; let bY = 200 + row * 90;
+            if (cx > bX && cx < bX + 160 && cy > bY && cy < bY + 70) {
+                let idx = activeBoostersSlots.indexOf(bKeys[i]);
+                if (idx !== -1) {
+                    activeBoostersSlots.splice(idx, 1);
+                } else if (activeBoostersSlots.length < 3) {
+                    activeBoostersSlots.push(bKeys[i]);
+                } else {
+                    activeBoostersSlots.shift(); activeBoostersSlots.push(bKeys[i]);
+                }
+                triggerVibration(10); SaveSystem.save();
+            }
+        }
+        if (cx > 70 && cx < 370 && cy > 550 && cy < 610) { startGame(pendingMode); gameState = 'GAME'; triggerVibration(25); }
+        if (cx > 120 && cx < 320 && cy > 615 && cy < 660) { gameState = 'MODES'; triggerVibration(15); }
+    }
+    else if (gameState === 'GAME') {
+        if (cy > 585 && cy < 650) {
+            let slotsCount = activeBoostersSlots.length;
+            if (slotsCount > 0) {
+                let btnW = (LOGICAL_WIDTH - 20 - (slotsCount - 1) * 10) / slotsCount;
+                for (let i = 0; i < slotsCount; i++) {
+                    let bX = 10 + i * (btnW + 10);
+                    if (cx > bX && cx < bX + btnW) {
+                        let bType = activeBoostersSlots[i];
+                        if (bType === 'shake') {
+                            if (shakeBoosters <= 0 && playerCoins >= SHAKE_PRICE) { playerCoins -= SHAKE_PRICE; shakeBoosters++; }
+                            if (shakeBoosters > 0) {
+                                shakeBoosters--; fruits.forEach(f => { f.vx = (Math.random() - 0.5) * 16; f.vy = -Math.random() * 8 - 3; });
+                                triggerShake(14); addPopup(220, 320, '⚡ ВСТРЯСКА!', '#f59e0b', 24); playSound('drop');
+                            } else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        else if (bType === 'magnet') {
+                            if (magnetBoosters <= 0 && playerCoins >= MAGNET_PRICE) { playerCoins -= MAGNET_PRICE; magnetBoosters++; }
+                            if (magnetBoosters > 0) { 
+                                if (useMagnet()) magnetBoosters--;
+                                else playerCoins += MAGNET_PRICE; 
+                            } else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        else if (bType === 'freeze') {
+                            if (freezeBoosters <= 0 && playerCoins >= FREEZE_PRICE) { playerCoins -= FREEZE_PRICE; freezeBoosters++; }
+                            if (freezeBoosters > 0) {
+                                freezeBoosters--; freezeTimer = 300;
+                                addPopup(220, 320, '🧊 ЛЕДЯНАЯ ЗАМОРОЗКА!', '#38bdf8', 22); playSound('merge');
+                            } else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        else if (bType === 'bomb') {
+                            if (bombBoosters <= 0 && playerCoins >= BOMB_PRICE) { playerCoins -= BOMB_PRICE; bombBoosters++; }
+                            if (bombBoosters > 0 && fruits.length > 0) {
+                                bombBoosters--;
+                                let minLevel = Math.min(...fruits.filter(f => !f.isJoker).map(f => f.level));
+                                fruits = fruits.filter(f => {
+                                    if (f.level === minLevel && Math.random() < 0.3) {
+                                        addPopup(f.x, f.y, '💥 БУМ!', '#ef4444', 20); spawnJuiceParticles(f.x, f.y, f.color, 10); return false;
+                                    } return true;
+                                });
+                                triggerShake(12); playSound('merge');
+                            } else if (fruits.length === 0 && bombBoosters > 0) { addPopup(220, 320, 'Нет фруктов!', '#ef4444', 18); }
+                            else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        else if (bType === 'swap') {
+                            if (swapBoosters <= 0 && playerCoins >= SWAP_PRICE) { playerCoins -= SWAP_PRICE; swapBoosters++; }
+                            if (swapBoosters > 0) {
+                                swapBoosters--;
+                                let temp = nextFruitType; nextFruitType = currentFruit.level; currentFruit.level = temp;
+                                currentFruit.color = ITEM_CONFIGS[temp].color;
+                                addPopup(220, 320, '🔄 ЗАМЕНА!', '#8b5cf6', 22); playSound('drop');
+                            } else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        else if (bType === 'joker') {
+                            if (jokerBoosters <= 0 && playerCoins >= JOKER_PRICE) { playerCoins -= JOKER_PRICE; jokerBoosters++; }
+                            if (jokerBoosters > 0) {
+                                jokerBoosters--; currentFruit = createNewFruit(currentFruit.x, currentFruit.y, 'joker');
+                                addPopup(220, 320, '🌈 ДЖОКЕР!', '#ec4899', 22); playSound('merge');
+                            } else { addPopup(220, 320, 'Мало монет!', '#ef4444', 18); }
+                        }
+                        SaveSystem.save();
+                    }
+                }
+            }
+            return;
+        }
+
+        if (canDrop && currentFruit && cy < 570) {
+            canDrop = false; currentFruit.x = mouseX; currentFruit.y = glass.topY + 15;
+            fruits.push(currentFruit); playSound('drop'); triggerVibration(12);
+            setTimeout(() => {
+                if (gameState === 'GAME') {
+                    let nextL = nextFruitType; nextFruitType = getRandomNextType();
+                    currentFruit = createNewFruit(mouseX, 55, nextL); canDrop = true;
+                }
+            }, 250);
+        }
+    }
+    else if (gameState === 'GAMEOVER' || gameState === 'WIN') {
+        if (cx > 70 && cx < 370 && cy > 420 && cy < 480) { gameState = 'HOME'; triggerVibration(15); }
+    }
+}
+
+canvas.addEventListener('click', handleTouchClick);
+canvas.addEventListener('touchstart', (e) => { handleTouchClick(e); }, { passive: true });
+
+function drawStyledButton(x, y, w, h, bgGradient, borderColor, title, subtitle, icon, customTitleSize, customSubSize) {
+    ctx.save();
+    let grad = ctx.createLinearGradient(x, y, x + w, y + h);
+    grad.addColorStop(0, bgGradient[0]); grad.addColorStop(1, bgGradient[1]);
+    
+    ctx.fillStyle = grad; ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill();
+    ctx.strokeStyle = borderColor; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)'; ctx.beginPath();
+    ctx.roundRect(x + 2, y + 2, w - 4, h / 2 - 2, [12, 12, 0, 0]); ctx.fill();
+
+    if (icon) {
+        ctx.fillStyle = '#fff';
+        if (!title) {
+            ctx.font = '22px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(icon, x + w / 2, y + h / 2 + 7);
+        } else {
+            ctx.font = h >= 60 ? '22px sans-serif' : '15px sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(icon, x + 12, y + h / 2 + 5);
+        }
+    }
+    if (title) {
+        ctx.textAlign = icon ? 'left' : 'center';
+        let textX = icon ? x + (h >= 60 ? 44 : 36) : x + w / 2;
+        ctx.fillStyle = '#ffffff';
+        let mainFontSize = customTitleSize || (h >= 60 ? '15px' : '12px');
+        ctx.font = `bold ${mainFontSize} sans-serif`;
+        ctx.fillText(title, textX, subtitle ? (h >= 60 ? y + 25 : y + 18) : y + h / 2 + 4);
+        if (subtitle) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            let subFont = customSubSize || (h >= 60 ? '11px' : '9px');
+            ctx.font = `${subFont} sans-serif`;
+            ctx.fillText(subtitle, textX, h >= 60 ? y + 44 : y + 32);
+        }
+    }
+    ctx.restore();
+}
+
+function drawDynamicThemeBackground() {
+    ctx.save();
+    if (selectedGlassId === 'fire') {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#1c0303');
+        grad.addColorStop(0.4, '#450a0a');
+        grad.addColorStop(1, '#991b1b');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        let fireGlow = ctx.createRadialGradient(220, 680, 10, 220, 500, 320);
+        fireGlow.addColorStop(0, 'rgba(249, 115, 22, 0.7)');
+        fireGlow.addColorStop(0.6, 'rgba(239, 68, 68, 0.4)');
+        fireGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = fireGlow; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        themeParticles.forEach(p => {
+            p.y -= Math.random() * 2 + 1;
+            p.x += (Math.random() - 0.5) * 2;
+            if (p.y < 0) { p.y = LOGICAL_HEIGHT; p.x = Math.random() * LOGICAL_WIDTH; }
+            let sparkColor = Math.random() > 0.4 ? '#f59e0b' : '#ef4444';
+            ctx.fillStyle = sparkColor;
+            ctx.shadowColor = sparkColor; ctx.shadowBlur = 10;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.3, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        });
+    } else if (selectedGlassId === 'ice') {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#0284c7'); grad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        themeParticles.forEach(p => {
+            p.y += Math.random() * 1.5 + 0.5;
+            p.x += Math.sin(animFrameCount * 0.02 + p.life) * 0.8;
+            if (p.y > LOGICAL_HEIGHT) { p.y = 0; p.x = Math.random() * LOGICAL_WIDTH; }
+            ctx.fillStyle = 'rgba(186, 230, 253, 0.8)';
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        });
+    } else if (selectedGlassId === 'gold') {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#451a03'); grad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        themeParticles.forEach(p => {
+            p.y -= 0.6; if (p.y < 0) p.y = LOGICAL_HEIGHT;
+            ctx.fillStyle = 'rgba(253, 224, 71, 0.85)';
+            ctx.shadowColor = '#f59e0b'; ctx.shadowBlur = 8;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        });
+    } else if (selectedGlassId === 'space') {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#090514'); grad.addColorStop(1, '#3b0764');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        themeParticles.forEach(p => {
+            let twinkle = Math.abs(Math.sin(animFrameCount * 0.05 + p.life));
+            ctx.fillStyle = `rgba(216, 180, 254, ${twinkle})`;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.2, 0, Math.PI * 2); ctx.fill();
+        });
+    } else if (selectedGlassId === 'neon') {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#10002b'); grad.addColorStop(1, '#240046');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+        themeParticles.forEach(p => {
+            p.y -= 0.8; if (p.y < 0) p.y = LOGICAL_HEIGHT;
+            ctx.fillStyle = 'rgba(217, 70, 239, 0.7)';
+            ctx.shadowColor = '#d946ef'; ctx.shadowBlur = 8;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+            ctx.shadowBlur = 0;
+        });
+    } else {
+        let grad = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
+        grad.addColorStop(0, '#0f172a'); grad.addColorStop(1, '#1e1b4b');
+        ctx.fillStyle = grad; ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+        themeParticles.forEach(p => {
+            p.y -= 0.3; if (p.y < 0) p.y = LOGICAL_HEIGHT;
+            ctx.fillStyle = `rgba(56, 189, 248, ${p.alpha * 0.5})`;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+        });
+    }
+    ctx.restore();
+}
+
+function updateJuiceParticles() {
+    for (let i = particles.length - 1; i >= 0; i--) {
+        let p = particles[i]; p.x += p.vx; p.y += p.vy; p.vy += 0.2; p.alpha -= 0.025;
+        if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+        ctx.save(); ctx.globalAlpha = p.alpha; ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+}
+
+function updatePopups() {
+    for (let i = popups.length - 1; i >= 0; i--) {
+        let p = popups[i]; p.y += p.vy; p.alpha -= 0.02;
+        if (p.scale < 1.0) p.scale += 0.1;
+        if (p.alpha <= 0) { popups.splice(i, 1); continue; }
+        ctx.save(); ctx.globalAlpha = p.alpha; ctx.fillStyle = p.color;
+        ctx.font = `bold ${Math.floor(p.fontSize * p.scale)}px sans-serif`;
+        ctx.textAlign = 'center'; ctx.shadowColor = '#000'; ctx.shadowBlur = 8;
+        ctx.fillText(p.text, p.x, p.y); ctx.restore();
+    }
+}
+
+function update() {
+    animFrameCount++;
+    ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    ctx.save();
+    if (shakeAmount > 0) {
+        let offsetX = (Math.random() - 0.5) * shakeAmount;
+        let offsetY = (Math.random() - 0.5) * shakeAmount;
+        ctx.translate(offsetX, offsetY); shakeAmount *= 0.88;
+        if (shakeAmount < 0.2) shakeAmount = 0;
+    }
+
+    drawDynamicThemeBackground();
+    if (notificationTimer > 0) notificationTimer--;
+
+    if (gameState === 'HOME') drawHomeScreen();
+    else if (gameState === 'WHEEL') drawWheelScreen();
+    else if (gameState === 'QUESTS') drawQuestsScreen();
+    else if (gameState === 'TRENDS_SHOP') drawTrendsShopScreen();
+    else if (gameState === 'SHOP') drawShopScreen();
+    else if (gameState === 'MODES') drawModesScreen();
+    else if (gameState === 'LOADOUT') drawLoadoutScreen();
+    else if (gameState === 'TOP') drawTopScreen();
+    else if (gameState === 'SETTINGS') drawSettingsScreen();
+    else if (gameState === 'GAME') drawGameLoop();
+    else if (gameState === 'GAMEOVER') drawGameOverScreen();
+    else if (gameState === 'WIN') drawWinScreen();
+
+    updateJuiceParticles(); updatePopups(); ctx.restore();
+
+    if (notificationTimer > 0) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+        ctx.beginPath(); ctx.roundRect(20, 20, 400, 45, 12); ctx.fill();
+        ctx.strokeStyle = '#ffdd59'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 13px sans-serif';
+        ctx.textAlign = 'center'; ctx.fillText(notificationText, 220, 47);
+        ctx.textAlign = 'left';
+    }
+    requestAnimationFrame(update);
+}
+
+function drawHomeScreen() {
+    drawStyledButton(20, 15, 45, 45, ['#e11d48', '#be123c'], '#fda4af', '', '', '🏆');
+    drawStyledButton(375, 15, 45, 45, ['#475569', '#334155'], '#94a3b8', '', '', '⚙️');
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)'; ctx.beginPath(); ctx.roundRect(75, 15, 290, 45, 12); ctx.fill();
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('💰 ' + playerCoins, 90, 42);
+    ctx.fillStyle = '#38bdf8'; ctx.fillText('💎 ' + playerGems, 265, 42);
+
+    ctx.save(); let pulseScale = Math.sin(animFrameCount * 0.05) * 2;
+    ctx.shadowColor = '#ff6b6b'; ctx.shadowBlur = 15;
+    ctx.fillStyle = '#ffdd59'; ctx.font = `900 ${24 + pulseScale}px sans-serif`;
+    ctx.textAlign = 'center'; ctx.fillText('WATERMELON DROP', 220, 95); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('✨ GRAVITY & OBSTACLES UPDATE ✨', 220, 118); ctx.restore();
+
+    ctx.fillStyle = 'rgba(30, 27, 75, 0.7)'; ctx.beginPath(); ctx.roundRect(40, 135, 360, 40, 10); ctx.fill();
+    ctx.strokeStyle = '#8b5cf6'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = '#a78bfa'; ctx.font = 'bold 11px sans-serif'; ctx.fillText('АКТИВНЫЙ ТРЕНД:', 55, 160);
+    ctx.fillStyle = '#ffdd59'; ctx.fillText(activeTrend, 200, 160);
+
+    const playBtnTitle = gameLang === 'tr' ? '▶  OYNAMA' : '▶  ИГРАТЬ СЕЙЧАС';
+    const playBtnSub = gameLang === 'tr' ? 'Başlamak için tıkla' : 'Нажмите для старта';
+
+    drawStyledButton(30, 195, 380, 65, ['#ff4757', '#ff6b6b'], '#ffdd59', playBtnTitle, playBtnSub, '🍉');
+    drawStyledButton(30, 270, 380, 55, ['#f59e0b', '#d97706'], '#ffdd59', '🎁 КОЛЕСО ФОРТУНЫ', '1 вращение в 24 часа', '🎰');
+    drawStyledButton(30, 335, 380, 60, ['#10b981', '#047857'], '#34d399', '🎯 КВЕСТЫ И ДОСТИЖЕНИЯ', 'Ежедневные задания и сундуки', '📋');
+    drawStyledButton(30, 405, 380, 55, ['#8b5cf6', '#ec4899'], '#ffdd59', 'ТРЕНДЫ ЭТОГО ЛЕТА', 'Кастомизация элементов', '🛍️');
+    drawStyledButton(30, 475, 380, 60, ['#0284c7', '#0369a1'], '#38bdf8', 'МАГАЗИН И ТЕМЫ', 'Бустеры и кристаллы', '🏪');
+}
+
+function drawQuestsScreen() {
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('📋 КВЕСТЫ И НАГРАДЫ', 220, 30);
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)'; ctx.beginPath(); ctx.roundRect(20, 45, 400, 55, 12); ctx.fill();
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.5; ctx.stroke();
+
+    ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.roundRect(30, 67, 380, 12, 6); ctx.fill();
+    let currentFill = Math.min(questStars / 100, 1.0);
+    ctx.fillStyle = 'linear-gradient(90deg, #f59e0b, #34d399)'; ctx.beginPath(); ctx.roundRect(30, 67, 380 * currentFill, 12, 6); ctx.fill();
+
+    for (let i = 0; i < 3; i++) {
+        let isReady = questStars >= chestReqs[i] && !claimedChests[i];
+        let isClaimed = claimedChests[i];
+
+        ctx.save();
+        ctx.font = '24px sans-serif'; ctx.textAlign = 'center';
+        if (isReady) {
+            let shake = Math.sin(animFrameCount * 0.2) * 3;
+            ctx.fillText(chestIcons[i], chestXs[i], 62 + shake);
+            ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 10px sans-serif'; ctx.fillText('ОТКРЫТЬ!', chestXs[i], 92);
+        } else if (isClaimed) {
+            ctx.globalAlpha = 0.5; ctx.fillText('✓', chestXs[i], 65);
+        } else {
+            ctx.fillText(chestIcons[i], chestXs[i], 65);
+            ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.fillText(`${chestReqs[i]}⭐`, chestXs[i], 92);
+        }
+        ctx.restore();
+    }
+
+    if (chestAnim.active) {
+        chestAnim.timer--;
+        if (chestAnim.timer <= 0) chestAnim.active = false;
+
+        ctx.save();
+        let scale = 1 + Math.sin((50 - chestAnim.timer) * 0.12) * 0.6;
+        let alpha = chestAnim.timer / 50;
+        ctx.globalAlpha = alpha;
+        ctx.translate(chestAnim.x, chestAnim.y);
+        ctx.scale(scale, scale);
+        ctx.font = '36px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(chestAnim.icon, 0, 0);
+        ctx.restore();
+
+        ctx.save();
+        ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
+        ctx.shadowColor = '#000'; ctx.shadowBlur = 10;
+        ctx.fillText(chestAnim.text, chestAnim.x, chestAnim.y - 25 - (50 - chestAnim.timer));
+        ctx.restore();
+    }
+
+    drawStyledButton(30, 110, 180, 35, questSubTab === 'daily' ? ['#10b981', '#047857'] : ['#334155', '#1e293b'], '#34d399', '☀️ Ежедневные', '', '');
+    drawStyledButton(230, 110, 180, 35, questSubTab === 'achievements' ? ['#8b5cf6', '#6d28d9'] : ['#334155', '#1e293b'], '#a78bfa', '🏆 Достижения', '', '');
+
+    if (questSubTab === 'daily') {
+        quests.forEach((q, idx) => {
+            let qY = 155 + idx * 72;
+            ctx.fillStyle = q.done ? 'rgba(16, 185, 129, 0.15)' : 'rgba(30, 41, 59, 0.8)';
+            ctx.beginPath(); ctx.roundRect(25, qY, 390, 62, 12); ctx.fill();
+            ctx.strokeStyle = q.done ? '#10b981' : '#38bdf8'; ctx.lineWidth = 1.5; ctx.stroke();
+
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(q.desc, 35, qY + 22);
+            ctx.fillStyle = '#94a3b8'; ctx.font = '11px sans-serif'; ctx.fillText(`Прогресс: ${q.progress}/${q.target}`, 35, qY + 45);
+
+            ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'right';
+            if (q.done) ctx.fillText('✓ Выполнено', 395, qY + 36);
+            else ctx.fillText(`+${q.rewardCoins}💰 +${q.rewardStars}⭐`, 395, qY + 36);
+        });
+    } else {
+        achievements.forEach((ach, idx) => {
+            if (idx >= 7) return;
+            let aY = 155 + idx * 60;
+            ctx.fillStyle = ach.unlocked ? 'rgba(139, 92, 246, 0.2)' : 'rgba(30, 41, 59, 0.8)';
+            ctx.beginPath(); ctx.roundRect(25, aY, 390, 52, 12); ctx.fill();
+            ctx.strokeStyle = ach.unlocked ? '#a78bfa' : '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(ach.title, 35, aY + 20);
+            ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.fillText(ach.desc, 35, aY + 38);
+
+            ctx.fillStyle = ach.unlocked ? '#34d399' : '#64748b'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
+            if (ach.unlocked) ctx.fillText('✓ Получено', 395, aY + 30);
+            else ctx.fillText(`+${ach.rewardCoins}💰 +${ach.rewardStars}⭐`, 395, aY + 30);
+        });
+    }
+
+    drawStyledButton(120, 585, 200, 50, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', '');
+    ctx.textAlign = 'left';
+}
+
+function drawLoadoutScreen() {
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('ЭКИПИРОВКА БУСТЕРОВ', 220, 45);
+    ctx.fillStyle = '#fff'; ctx.font = '13px sans-serif';
+    ctx.fillText('Выберите до 3 активных на матч:', 220, 70);
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.6)'; ctx.beginPath(); ctx.roundRect(70, 90, 300, 80, 12); ctx.fill();
+    ctx.strokeStyle = '#38bdf8'; ctx.stroke();
+    
+    for (let i = 0; i < 3; i++) {
+        let slotX = 90 + i * 90; let slotY = 100;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)'; ctx.beginPath(); ctx.roundRect(slotX, slotY, 60, 60, 10); ctx.fill();
+        ctx.strokeStyle = '#475569'; ctx.stroke();
+        
+        if (activeBoostersSlots[i]) {
+            let bData = BOOSTER_DATA[activeBoostersSlots[i]];
+            ctx.fillStyle = '#fff'; ctx.font = '28px sans-serif'; ctx.fillText(bData.icon, slotX + 30, slotY + 40);
+        } else {
+            ctx.fillStyle = '#475569'; ctx.font = '20px sans-serif'; ctx.fillText('+', slotX + 30, slotY + 38);
+        }
+    }
+
+    let bKeys = Object.keys(BOOSTER_DATA);
+    for (let i = 0; i < bKeys.length; i++) {
+        let row = Math.floor(i / 2); let col = i % 2;
+        let bX = 50 + col * 180; let bY = 200 + row * 90;
+        let b = bKeys[i]; let bd = BOOSTER_DATA[b];
+        let isSelected = activeBoostersSlots.includes(b);
+
+        let count = 0;
+        if(b === 'shake') count = shakeBoosters; if(b === 'magnet') count = magnetBoosters;
+        if(b === 'freeze') count = freezeBoosters; if(b === 'bomb') count = bombBoosters;
+        if(b === 'swap') count = swapBoosters; if(b === 'joker') count = jokerBoosters;
+
+        drawStyledButton(bX, bY, 160, 70, 
+            isSelected ? [bd.color, bd.color] : ['#334155', '#1e293b'], 
+            isSelected ? '#fff' : bd.color, 
+            `${bd.name} (x${count})`, isSelected ? 'Выбрано' : `Цена: ${bd.price}💰`, bd.icon, '12px', '10px'
+        );
+    }
+
+    drawStyledButton(70, 545, 300, 55, ['#10b981', '#059669'], '#ffdd59', '▶ НАЧАТЬ ИГРУ', '', '');
+    drawStyledButton(120, 615, 200, 45, ['#ef4444', '#dc2626'], '#ffdd59', 'Назад в меню', '', '');
+    ctx.textAlign = 'left';
+}
+
+function drawShopScreen() {
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🏪 МАГАЗИН И ТЕМЫ 🏪', 220, 35);
+
+    let bKeys = Object.keys(BOOSTER_DATA);
+    for(let i=0; i<bKeys.length; i++) {
+        let row = Math.floor(i / 2); let col = i % 2;
+        let bX = 30 + col * 200; let bY = 60 + row * 44;
+        let bd = BOOSTER_DATA[bKeys[i]];
+        drawStyledButton(bX, bY, 180, 38, ['#1e293b', '#0f172a'], bd.color, bd.name, `Купить: ${bd.price}💰`, bd.icon, '11px', '9px');
+    }
+
+    ctx.fillStyle = '#a78bfa'; ctx.font = 'bold 13px sans-serif'; ctx.fillText('— ТЕМЫ ОФОРМЛЕНИЯ СТАКАНА —', 220, 205);
+
+    for (let i = 0; i < glassShop.length; i++) {
+        let gY = 220 + i * 44;
+        let item = glassShop[i];
+        let isSelected = selectedGlassId === item.id;
+        ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.25)' : 'rgba(30, 41, 59, 0.8)';
+        ctx.beginPath(); ctx.roundRect(30, gY, 380, 38, 8); ctx.fill();
+        ctx.strokeStyle = isSelected ? '#38bdf8' : '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(`${item.icon} ${item.name}`, 40, gY + 23);
+
+        if (item.unlocked) {
+            ctx.fillStyle = isSelected ? '#38bdf8' : '#34d399'; ctx.font = 'bold 11px sans-serif'; ctx.textAlign = 'right';
+            ctx.fillText(isSelected ? 'ВЫБРАНО' : 'ВЫБРАТЬ', 395, gY + 23);
+        } else {
+            drawStyledButton(230, gY + 4, 85, 30, ['#059669', '#047857'], '#34d399', `${item.priceCoins} 💰`, '', '', '10px');
+            drawStyledButton(320, gY + 4, 85, 30, ['#0284c7', '#0369a1'], '#38bdf8', `${item.priceGems} 💎`, '', '', '10px');
+        }
+    }
+    drawStyledButton(120, 585, 200, 50, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawTopScreen() {
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🏆 ТАБЛИЦА ЛИДЕРОВ 🏆', 220, 45);
+    const leaders = [
+        { rank: '1 🥇', name: 'MelonKing', score: 4250 }, { rank: '2 🥈', name: 'FruitMaster', score: 3800 },
+        { rank: '3 🥉', name: 'BerryPro', score: 3150 }, { rank: '4 🏅', name: 'WatermelonGod', score: 2700 },
+        { rank: '7 👤', name: 'Вы (Рекорд)', score: highScore }
+    ];
+    for (let i = 0; i < leaders.length; i++) {
+        let item = leaders[i]; let tY = 75 + i * 68;
+        ctx.fillStyle = (i === 4) ? 'rgba(56, 189, 248, 0.25)' : 'rgba(30, 41, 59, 0.8)';
+        ctx.beginPath(); ctx.roundRect(30, tY, 380, 56, 12); ctx.fill();
+        ctx.strokeStyle = (i === 4) ? '#38bdf8' : '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(item.rank, 45, tY + 34);
+        ctx.fillStyle = '#ffffff'; ctx.fillText(item.name, 120, tY + 34);
+        ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(item.score + ' 🎯', 390, tY + 34);
+    }
+    drawStyledButton(120, 580, 200, 55, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawSettingsScreen() {
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('⚙️ НАСТРОЙКИ', 220, 45);
+    drawStyledButton(40, 160, 360, 60, soundEnabled ? ['#10b981', '#059669'] : ['#475569', '#334155'], soundEnabled ? '#34d399' : '#64748b', soundEnabled ? '🔊 Звук: Вкл' : '🔇 Звук: Выкл', '', '');
+    drawStyledButton(40, 230, 360, 60, vibrationEnabled ? ['#10b981', '#059669'] : ['#475569', '#334155'], vibrationEnabled ? '#34d399' : '#64748b', vibrationEnabled ? '📳 Вибрация: Вкл' : '📴 Вибрация: Выкл', '', '');
+    drawStyledButton(120, 580, 200, 55, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawWheelScreen() { 
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('🎁 КОЛЕСО ФОРТУНЫ', 220, 40);
+    let freeReady = isFreeSpinAvailable();
+    ctx.fillStyle = freeReady ? '#34d399' : '#cbd5e1'; ctx.font = 'bold 11px sans-serif'; ctx.fillText(freeReady ? 'БЕСПЛАТНЫЙ прокрут доступен!' : `До бесплатного осталась часть дня (Повтор: ${SPIN_PRICE} 💰)`, 220, 62);
+    let centerX = 220, centerY = 250, radius = 125, numSlices = wheelRewards.length, sliceAngle = (Math.PI * 2) / numSlices;
+    if (isSpinning) {
+        wheelAngle += spinSpeed; spinSpeed *= 0.985;
+        if (spinSpeed < 0.002) {
+            isSpinning = false;
+            let normalizedAngle = (Math.PI * 2 - (wheelAngle % (Math.PI * 2))) % (Math.PI * 2);
+            let rewardIndex = Math.floor(normalizedAngle / sliceAngle);
+            let reward = wheelRewards[rewardIndex];
+            if (reward.type === 'coins') playerCoins += reward.amount;
+            if (reward.type === 'gems') playerGems += reward.amount;
+            if (reward.type === 'shake') shakeBoosters += reward.amount;
+            if (reward.type === 'bomb') bombBoosters += reward.amount;
+            if (reward.type === 'swap') swapBoosters += reward.amount;
+            addPopup(220, 250, `ВЫИГРЫШ: ${reward.label}!`, '#ffdd59', 24); playSound('win'); triggerVibration([40, 60, 40]); SaveSystem.save();
+        }
+    }
+    ctx.save(); ctx.translate(centerX, centerY); ctx.rotate(wheelAngle);
+    for (let i = 0; i < numSlices; i++) {
+        let angle = i * sliceAngle; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, radius, angle, angle + sliceAngle);
+        ctx.fillStyle = wheelRewards[i].color; ctx.fill(); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.save(); ctx.rotate(angle + sliceAngle / 2); ctx.fillStyle = '#ffffff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'right'; ctx.fillText(wheelRewards[i].label, radius - 12, 5); ctx.restore();
+    }
+    ctx.restore();
+    ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(centerX + radius + 10, centerY); ctx.lineTo(centerX + radius + 25, centerY - 12); ctx.lineTo(centerX + radius + 25, centerY + 12); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    drawStyledButton(70, 470, 300, 55, isSpinning ? ['#475569', '#334155'] : ['#10b981', '#059669'], '#ffdd59', freeReady ? 'БЕСПЛАТНО' : `КРУТИТЬ (${SPIN_PRICE} 💰)`, '', '');
+    drawStyledButton(120, 550, 200, 55, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawTrendsShopScreen() { 
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('🛍️ ТРЕНДЫ ЭТОГО ЛЕТА', 220, 35);
+    for (let i = 0; i < summerTrendsShop.length; i++) {
+        let item = summerTrendsShop[i]; let tY = 70 + i * 62;
+        let isUnlocked = playerUnlockedTrends.includes(item.id);
+        let isActive = activeTrendIcon === item.icon;
+        ctx.fillStyle = isActive ? 'rgba(56, 189, 248, 0.25)' : 'rgba(30, 41, 59, 0.8)';
+        ctx.beginPath(); ctx.roundRect(30, tY, 380, 52, 12); ctx.fill();
+        ctx.strokeStyle = isActive ? '#38bdf8' : '#475569'; ctx.lineWidth = 1.5; ctx.stroke();
+
+        ctx.font = '24px sans-serif'; ctx.fillText(item.icon, 45, tY + 35);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(item.name, 80, tY + 22);
+        ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif'; ctx.fillText(item.desc, 80, tY + 38);
+
+        ctx.textAlign = 'right';
+        if (isActive) { ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('АКТИВЕН', 395, tY + 32); }
+        else if (isUnlocked) { ctx.fillStyle = '#34d399'; ctx.font = 'bold 12px sans-serif'; ctx.fillText('ВЫБРАТЬ', 395, tY + 32); }
+        else { drawStyledButton(310, tY + 10, 90, 32, ['#0284c7', '#0369a1'], '#38bdf8', `${item.price} 💎`, '', '', '11px'); }
+    }
+    drawStyledButton(100, 500, 240, 50, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawModesScreen() { 
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('ВЫБЕРИТЕ РЕЖИМ', 220, 45);
+    let keys = Object.keys(modes);
+    for (let i = 0; i < keys.length; i++) {
+        let mk = keys[i]; let m = modes[mk]; let mY = 75 + i * 66;
+        drawStyledButton(40, mY, 360, 56, m.unlocked ? ['#3b82f6', '#1d4ed8'] : ['#334155', '#1e293b'], m.unlocked ? '#60a5fa' : '#64748b', m.name, m.unlocked ? '✓ ДОСТУПНО' : `Цена: ${m.price} 💰`, '🎮');
+    }
+    drawStyledButton(120, 585, 200, 50, ['#ef4444', '#dc2626'], '#ffdd59', 'Назад в меню', '', ''); ctx.textAlign = 'left';
+}
+
+function drawInteractiveThemedGlass() {
+    ctx.save(); ctx.translate(glass.centerX, (glass.topY + glass.bottomY) / 2); ctx.rotate(gravityAngle);
+    let halfTop = glass.topWidth / 2; let halfBot = glass.bottomWidth / 2; let hHalf = (glass.bottomY - glass.topY) / 2;
+    let glassTheme = glassShop.find(g => g.id === selectedGlassId) || glassShop[0];
+    
+    ctx.strokeStyle = glassTheme.color; 
+    ctx.lineWidth = 5; 
+    ctx.shadowColor = selectedGlassId === 'fire' ? '#ef4444' : glassTheme.color; 
+    ctx.shadowBlur = selectedGlassId === 'fire' ? 22 + Math.sin(animFrameCount * 0.1) * 8 : 12;
+    
+    ctx.beginPath(); ctx.moveTo(-halfTop, -hHalf); ctx.lineTo(-halfBot, hHalf); ctx.lineTo(halfBot, hHalf); ctx.lineTo(halfTop, -hHalf); ctx.stroke();
+    
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.85)'; ctx.lineWidth = 3; ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.moveTo(-halfTop, -hHalf + 10); ctx.lineTo(halfTop, -hHalf + 10); ctx.stroke();
+    ctx.restore();
+}
+
+function drawObstacles() {
+    if (currentModeKey !== 'obstacles') return;
+    ctx.save();
+    for (let obs of obstaclesList) {
+        if (obs.type === 'circle') {
+            ctx.save();
+            ctx.translate(obs.x, obs.y);
+            let grad = ctx.createRadialGradient(-obs.r * 0.3, -obs.r * 0.3, obs.r * 0.1, 0, 0, obs.r);
+            grad.addColorStop(0, '#e0f2fe');
+            grad.addColorStop(0.7, '#0284c7');
+            grad.addColorStop(1, '#0369a1');
+            
+            ctx.fillStyle = grad;
+            ctx.shadowColor = '#38bdf8';
+            ctx.shadowBlur = 12;
+            ctx.beginPath(); ctx.arc(0, 0, obs.r, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#bae6fd'; ctx.lineWidth = 2.5; ctx.stroke();
+
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(obs.label, 0, 1);
+            ctx.restore();
+        } else if (obs.type === 'bar') {
+            ctx.save();
+            ctx.translate(obs.x, obs.y);
+            ctx.rotate(obs.angle);
+
+            let grad = ctx.createLinearGradient(0, -obs.h / 2, 0, obs.h / 2);
+            grad.addColorStop(0, '#e0f2fe');
+            grad.addColorStop(0.5, '#38bdf8');
+            grad.addColorStop(1, '#0284c7');
+
+            ctx.fillStyle = grad;
+            ctx.shadowColor = '#38bdf8';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.roundRect(-obs.w / 2, -obs.h / 2, obs.w, obs.h, obs.h / 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+
+            ctx.fillStyle = '#fff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(obs.label, 0, 0);
+            ctx.restore();
+        }
+    }
+    ctx.restore();
+}
+
+function getItemIcon(level) {
+    if (level === 'joker') return '🌈';
+    let cData = modes[currentModeKey];
+    if (currentModeKey === 'classic' && level === 6 && activeTrendIcon) return activeTrendIcon;
+    return cData.items[level];
+}
+
+function drawFruit(f) {
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.fillStyle = f.color;
+    ctx.shadowColor = f.color;
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, f.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `${Math.floor(f.radius * 1.1)}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(getItemIcon(f.level), 0, 2);
+    ctx.restore();
+}
+
+function drawGameOverScreen() {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 32px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ИГРА ОКОНЧАНА', 220, 220);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '20px sans-serif';
+    ctx.fillText(`Ваш счет: ${score}`, 220, 280);
+    ctx.fillText(`Рекорд: ${highScore}`, 220, 320);
+
+    drawStyledButton(70, 420, 300, 60, ['#ef4444', '#dc2626'], '#ffdd59', 'В главное меню', '', '');
+}
+
+function drawWinScreen() {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 32px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ПОБЕДА!', 220, 220);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '20px sans-serif';
+    ctx.fillText(`Вы собрали максимальный элемент!`, 220, 270);
+    ctx.fillText(`Счет: ${score}`, 220, 310);
+
+    drawStyledButton(70, 420, 300, 60, ['#10b981', '#059669'], '#ffdd59', 'В главное меню', '', '');
+}
+
+function drawGameLoop() {
+    if (currentModeKey === 'gravity') {
+        gravityTimer++;
+        gravityStateTimer++;
+        if (gravityStateTimer >= 300) { 
+            gravityStateTimer = 0;
+            let nextState = Math.floor(Math.random() * 5);
+            if (nextState === 0) {
+                gravityTargetAngle = 0; extraGx = 0;
+                addPopup(220, 200, '⚖️ Обычная гравитация', '#38bdf8', 20);
+            } else if (nextState === 1) {
+                gravityTargetAngle = -0.31;
+                extraGx = 0;
+                addPopup(220, 200, '↙️ Наклон влево!', '#f59e0b', 20);
+            } else if (nextState === 2) {
+                gravityTargetAngle = 0.31;
+                extraGx = 0;
+                addPopup(220, 200, '↘️ Наклон вправо!', '#f59e0b', 20);
+            } else if (nextState === 3) {
+                gravityTargetAngle = 0; extraGx = -0.22;
+                addPopup(220, 200, '⬅️ Гравитация ВЛЕВО!', '#a78bfa', 20);
+            } else if (nextState === 4) {
+                gravityTargetAngle = 0; extraGx = 0.22;
+                addPopup(220, 200, '➡️ Гравитация ВПРАВО!', '#a78bfa', 20);
+            }
+            triggerVibration([30, 40]);
+        }
+        gravityAngle += (gravityTargetAngle - gravityAngle) * 0.08;
+        if (gravityTimer % 60 === 0) updateQuestProgress('score', 'gravity', score);
+    } else { 
+        gravityAngle = 0; 
+        extraGx = 0;
+    }
+
+    if (freezeTimer > 0) freezeTimer--;
+
+    drawInteractiveThemedGlass();
+    drawObstacles();
+
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 15px sans-serif'; ctx.fillText('Счет: ' + score, 25, 35);
+    ctx.fillStyle = '#ffdd59'; ctx.font = 'bold 14px sans-serif'; ctx.fillText('💰 ' + playerCoins, 160, 35);
+
+    if (currentModeKey === 'timeattack') {
+        ctx.fillStyle = '#ef4444'; ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'right';
+        ctx.fillText('⏱️ ' + timeLeft + 'с', 415, 35);
+        ctx.textAlign = 'left';
+    }
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)'; ctx.beginPath(); ctx.roundRect(15, 60, 410, 44, 10); ctx.fill();
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1; ctx.stroke();
+
+    for (let i = 0; i < 8; i++) {
+        let boxX = 20 + i * 50, boxY = 65;
+        ctx.fillStyle = ITEM_CONFIGS[i].color; ctx.fillRect(boxX, boxY, 44, 34);
+        ctx.strokeStyle = '#fff'; ctx.strokeRect(boxX, boxY, 44, 34);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(getItemIcon(i), boxX + 22, boxY + 22);
+    }
+    ctx.textAlign = 'left';
+
+    if (canDrop && currentFruit) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+        ctx.beginPath(); ctx.moveTo(mouseX, glass.topY); ctx.lineTo(mouseX, glass.bottomY); ctx.stroke(); ctx.setLineDash([]);
+        currentFruit.x = mouseX; drawFruit(currentFruit);
+    }
+
+    const SUB_STEPS = 10;
+    const gx = Math.sin(gravityAngle) * 0.5 + extraGx; 
+    const gy = Math.cos(gravityAngle) * 0.5;
+
+    for (let step = 0; step < SUB_STEPS; step++) {
+        for (let f of fruits) {
+            let isBottomFrozen = (freezeTimer > 0 && f.y > glass.topY + 180);
+            if (!isBottomFrozen) {
+                f.vx += gx / SUB_STEPS; f.vy += gy / SUB_STEPS;
+                f.x += f.vx / SUB_STEPS; f.y += f.vy / SUB_STEPS;
+                f.vx *= Math.pow(0.985, 1 / SUB_STEPS); f.vy *= Math.pow(0.985, 1 / SUB_STEPS);
+            } else { f.vx = 0; f.vy = 0; }
+        }
+
+        if (currentModeKey === 'obstacles') {
+            for (let f of fruits) {
+                for (let obs of obstaclesList) {
+                    if (obs.type === 'circle') {
+                        let dx = f.x - obs.x; let dy = f.y - obs.y;
+                        let dist = Math.sqrt(dx * dx + dy * dy);
+                        let minDist = f.radius + obs.r;
+                        if (dist < minDist) {
+                            if (dist === 0) { dx = 0.1; dy = -0.1; dist = 0.14; }
+                            let overlap = minDist - dist;
+                            let nx = dx / dist; let ny = dy / dist;
+                            f.x += nx * overlap; f.y += ny * overlap;
+                            let dot = f.vx * nx + f.vy * ny;
+                            if (dot < 0) { f.vx -= 1.4 * dot * nx; f.vy -= 1.4 * dot * ny; }
+                        }
+                    } else if (obs.type === 'bar') {
+                        let cosA = Math.cos(-obs.angle); let sinA = Math.sin(-obs.angle);
+                        let localX = (f.x - obs.x) * cosA - (f.y - obs.y) * sinA;
+                        let localY = (f.x - obs.x) * sinA + (f.y - obs.y) * cosA;
+
+                        let halfW = obs.w / 2; let halfH = obs.h / 2;
+                        let closestX = Math.max(-halfW, Math.min(halfW, localX));
+                        let closestY = Math.max(-halfH, Math.min(halfH, localY));
+
+                        let distX = localX - closestX; let distY = localY - closestY;
+                        let localDist = Math.sqrt(distX * distX + distY * distY);
+
+                        if (localDist < f.radius) {
+                            if (localDist === 0) { distX = 0; distY = -1; localDist = 1; }
+                            let overlap = f.radius - localDist;
+                            let normX = distX / localDist; let normY = distY / localDist;
+
+                            localX += normX * overlap; localY += normY * overlap;
+
+                            let cosBack = Math.cos(obs.angle); let sinBack = Math.sin(obs.angle);
+                            f.x = obs.x + localX * cosBack - localY * sinBack;
+                            f.y = obs.y + localX * sinBack + localY * cosBack;
+
+                            let localVx = f.vx * cosA - f.vy * sinA;
+                            let localVy = f.vx * sinA + f.vy * cosA;
+                            let dot = localVx * normX + localVy * normY;
+                            if (dot < 0) {
+                                localVx -= 1.4 * dot * normX; localVy -= 1.4 * dot * normY;
+                                f.vx = localVx * cosBack - localVy * sinBack;
+                                f.vy = localVx * sinBack + localVy * cosBack;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (let pass = 0; pass < 2; pass++) {
+            let newFruits = [];
+            for (let i = 0; i < fruits.length; i++) {
+                for (let j = i + 1; j < fruits.length; j++) {
+                    let f1 = fruits[i]; let f2 = fruits[j];
+                    if (f1.toRemove || f2.toRemove) continue;
+                    let dx = f2.x - f1.x; let dy = f2.y - f1.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy); let minDist = f1.radius + f2.radius;
+
+                    if (dist < minDist) {
+                        let canMergeJoker = (f1.isJoker && typeof f2.level === 'number' && f2.level <= 4) || (f2.isJoker && typeof f1.level === 'number' && f1.level <= 4);
+                        let canMergeNormal = (f1.level === f2.level && typeof f1.level === 'number' && f1.level + 1 < ITEM_CONFIGS.length);
+
+                        if ((canMergeNormal || canMergeJoker) && step === 0 && pass === 0) {
+                            f1.toRemove = true; f2.toRemove = true;
+                            let baseLevel = f1.isJoker ? f2.level : f1.level;
+                            let nLvl = baseLevel + 1;
+                            
+                            updateQuestProgress('merge', baseLevel);
+                            
+                            score += ITEM_CONFIGS[baseLevel].score * 4; totalMerges++; checkAchievements(); playSound('merge');
+                            let now = Date.now(); if (now - lastMergeTime < 1400) comboCount++; else comboCount = 1;
+                            lastMergeTime = now;
+                            let nx = (f1.x + f2.x) / 2; let ny = (f1.y + f2.y) / 2;
+                            triggerShake(4 + nLvl * 2); spawnJuiceParticles(nx, ny, f1.color, 12);
+                            
+                            if (comboCount > 1) { 
+                                addPopup(nx, ny - 20, `COMBO x${comboCount}!`, '#ffdd59', 22); 
+                                triggerVibration([25, 30, 25]); 
+                            }
+                            let merged = createNewFruit(nx, ny, nLvl);
+                            merged.vy = -2;
+                            newFruits.push(merged);
+
+                            if (nLvl === ITEM_CONFIGS.length - 1) {
+                                fruits.push(merged);
+                                checkAchievements();
+                                updateQuestProgress('score', currentModeKey, score);
+                                gameState = 'WIN';
+                                playSound('win');
+                            }
+                        } else {
+                            let overlap = minDist - dist;
+                            if (dist === 0) { dx = 0.1; dy = -0.1; dist = 0.14; }
+                            let nx = dx / dist; let ny = dy / dist;
+                            f1.x -= nx * overlap * 0.5; f1.y -= ny * overlap * 0.5;
+                            f2.x += nx * overlap * 0.5; f2.y += ny * overlap * 0.5;
+
+                            let kx = f1.vx - f2.vx; let ky = f1.vy - f2.vy;
+                            let p = 2 * (nx * kx + ny * ky) / (f1.mass + f2.mass);
+                            if (p > 0) {
+                                f1.vx -= p * f2.mass * nx * 0.7; f1.vy -= p * f2.mass * ny * 0.7;
+                                f2.vx += p * f1.mass * nx * 0.7; f2.vy += p * f1.mass * ny * 0.7;
+                            }
+                        }
+                    }
+                }
+            }
+            fruits = fruits.filter(f => !f.toRemove).concat(newFruits);
+        }
+
+        // Коллизия со стаканом
+        for (let f of fruits) {
+            let hTop = glass.topWidth / 2;
+            let hBot = glass.bottomWidth / 2;
+            let topY = glass.topY;
+            let botY = glass.bottomY;
+            let cX = glass.centerX;
+
+            if (f.y + f.radius > botY) {
+                f.y = botY - f.radius;
+                f.vy = -f.vy * 0.3;
+                f.vx *= 0.95;
+            }
+
+            let t = Math.max(0, Math.min(1, (f.y - topY) / (botY - topY)));
+            let currentHalfW = hTop + (hBot - hTop) * t;
+
+            if (f.x - f.radius < cX - currentHalfW) {
+                f.x = cX - currentHalfW + f.radius;
+                f.vx = Math.abs(f.vx) * 0.4;
+            }
+            if (f.x + f.radius > cX + currentHalfW) {
+                f.x = cX + currentHalfW - f.radius;
+                f.vx = -Math.abs(f.vx) * 0.4;
+            }
+        }
+    }
+
+    // Отрисовка фруктов
+    for (let f of fruits) {
+        drawFruit(f);
+    }
+
+    // Отрисовка нижней панели бустеров
+    let slotsCount = activeBoostersSlots.length;
+    if (slotsCount > 0) {
+        let btnW = (LOGICAL_WIDTH - 20 - (slotsCount - 1) * 10) / slotsCount;
+        for (let i = 0; i < slotsCount; i++) {
+            let bX = 10 + i * (btnW + 10);
+            let bY = 590;
+            let bType = activeBoostersSlots[i];
+            let bd = BOOSTER_DATA[bType];
+            let count = 0;
+            if (bType === 'shake') count = shakeBoosters;
+            if (bType === 'magnet') count = magnetBoosters;
+            if (bType === 'freeze') count = freezeBoosters;
+            if (bType === 'bomb') count = bombBoosters;
+            if (bType === 'swap') count = swapBoosters;
+            if (bType === 'joker') count = jokerBoosters;
+
+            let subText = count > 0 ? 'Использовать' : `${bd.price} 💰`;
+            drawStyledButton(bX, bY, btnW, 55, ['#1e293b', '#0f172a'], bd.color, `${bd.name} (${count})`, subText, bd.icon, '11px', '9px');
+        }
+    }
+
+    // Проверка проигрыша
+    let overflowCount = 0;
+    for (let f of fruits) {
+        if (f.y - f.radius < glass.topY + 10 && Math.abs(f.vy) < 0.8) {
+            overflowCount++;
+        }
+    }
+    if (overflowCount > 0) {
+        gameOverTimer++;
+        if (gameOverTimer > 120) {
+            checkHighScore();
+            gameState = 'GAMEOVER';
+            playSound('over');
+            triggerVibration([100, 50, 100]);
+        }
+    } else {
+        gameOverTimer = Math.max(0, gameOverTimer - 1);
+    }
+}
+
+update();
+</script>
+</body>
+</html>
